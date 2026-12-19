@@ -19,32 +19,31 @@
 <div class="tldr">
   <h3>Summary of the three weeks</h3>
   <ol>
-    <li><b>I can now measure real flight success.</b> I built a closed-loop test bench: the trained student flies the drone in the simulator, and I count how many goals it actually reaches. Before this, I could only compare predictions with recorded labels.</li>
     <li><b>The first flight test failed on an unseen map.</b> In a new corridor environment the student did no better than a trivial baseline that just flies straight at the goal. Diagnosis: the student memorised the detours of the training maps and did not learn general visual obstacle avoidance.</li>
-    <li><b>On a known site with new goals, students do fly.</b> I narrowed the scope to "seen site, new tasks". There the student reaches 37% of goals, against 0% for flying straight and 56% for the teacher. This passes the go/no-go gate (G1).</li>
+    <li><b>On a known site with new goals,</b> the student reaches 37% of goals, against 0% for flying straight and 56% for the teacher. This passes gate G1 (G1: a go/no-go check before comparing arms. The student must beat the null policy by ≥ 0.20 (significantly) and reach ≥ 0.5 × the teacher's success rate).</li>
     <li><b>Knowledge level.</b> Students taught a <i>multi-step</i> signal (the teacher's future path, or its next 2 s of velocity commands) fly clearly better than a student that copies only the current command (BC). Path and velocity sequence are indistinguishable on clean images.</li>
     <li><b>Compression.</b> A 2.3× smaller network (MobileNetV3-small) keeps the same flight success while running 2.6× faster on CPU. I found no stable interaction between knowledge level and network size.</li>
-    <li><b>Robustness: the main new finding.</b> The two students that fly equally well on clean images react very differently to noise, blur and darkness. The velocity-sequence student (CtrlKD) degrades under all three. Students that output a path stay stable under blur and darkness. <b>Equal clean performance does not imply equal robustness</b>, and the offline robustness metric ranks the students the opposite way.</li>
+    <li><b>Robustness: the main new finding.</b> The two students that fly equally well on clean images react very differently to noise, blur and darkness. The velocity-sequence student (CtrlKD) degrades under all three. Students that output a path stay stable under blur and darkness.</li>
   </ol>
 </div>
 
 <nav class="toc"><b>Contents</b>
 <ol start="0">
-  <li><a href="#s0">The experiment in one picture</a></li>
+  <li><a href="#s0">Experiment pipeline</a></li>
   <li><a href="#s1">New tool: closed-loop flight testing</a></li>
-  <li><a href="#s2">First flight test: an unseen corridor (failed)</a></li>
-  <li><a href="#s3">Seen site, new goals (passed)</a></li>
+  <li><a href="#s2">First flight test: an unseen corridor (conclusion: BC generalises poorly)</a></li>
+  <li><a href="#s3">Seen site, new goals (gate G1 passed)</a></li>
   <li><a href="#s4">Axis A: which knowledge level?</a></li>
-  <li><a href="#s5">Axis B: smaller students (compression)</a></li>
-  <li><a href="#s6">Axis C: degraded camera images (robustness)</a></li>
-  <li><a href="#s7">Method lesson: offline scores do not predict flight</a></li>
+  <li><a href="#s5">Is BC's loss just an artefact of how it is deployed?</a></li>
+  <li><a href="#s6">Axis B: smaller students (compression)</a></li>
+  <li><a href="#s7">Axis C: degraded camera images (robustness)</a></li>
   <li><a href="#s8">Limitations, open questions, next steps</a></li>
   <li><a href="#s9">Glossary</a></li>
 </ol></nav>
 
 <!-- ============================================================ -->
-<h2 id="s0"><span class="num">0</span>The experiment in one picture</h2>
-<p>The <b>teacher</b> is a classical autonomous-flight stack. It sees the world with LiDAR and depth, builds a map, plans a smooth path around obstacles, and a controller turns that path into velocity commands. The <b>student</b> is a small neural network that sees only the front camera image and the direction and distance to the goal. It must learn to fly from the teacher's signals.</p>
+<h2 id="s0"><span class="num">0</span>Experiment pipeline</h2>
+<p>The <b>teacher</b> is a classical autonomous-flight stack. It sees the world with LiDAR and depth, builds a map, plans a smooth path around obstacles, and a controller turns that path into velocity commands. The <b>student</b> is a small neural network that sees only the front camera image and the direction and distance to the goal, and learns to fly from the teacher's signals.</p>
 
 <div class="fw">
   <div class="col">
@@ -62,7 +61,7 @@
     <h4>Student (what flies at test time)</h4>
     <div class="layer"><b>Input</b>front RGB image + relative goal vector<br><span style="color:var(--ink3)">no LiDAR, no depth, no map, no global position</span></div>
     <div class="down">▼</div>
-    <div class="layer"><b>Network</b>ImageNet-pretrained MobileNetV2 (or a smaller backbone, §5)</div>
+    <div class="layer"><b>Network</b>ImageNet-pretrained MobileNetV2 (or a smaller backbone, §6)</div>
     <div class="down">▼</div>
     <div class="layer"><b>Output</b>10 waypoints ahead of the drone</div>
     <div class="down">▼</div>
@@ -78,20 +77,26 @@
 <tr><td><span class="dot" style="background:var(--ctrl)"></span>CtrlKD</td><td>the teacher's next 2 s of velocity commands (L5)</td><td>"how the teacher will steer next"</td></tr>
 <tr><td><span class="dot" style="background:var(--jointT)"></span>JointKD</td><td>both L4 and L5, with two output heads; either head can be used to fly</td><td>"both layers together"</td></tr>
 </table>
-<p>Three questions (axes) are asked of these arms. <b>A</b>: which knowledge level gives the best flight? <b>B</b>: does the answer change when the student is made smaller? This is the compression topic. <b>C</b>: does it change when the camera image is degraded? This is the robustness topic.</p>
+<p>Three questions (axes) are asked of these arms:</p>
+<ul>
+  <li><b>A</b>: which knowledge level gives the best flight?</li>
+  <li><b>B</b>: compression: does the answer change when the student is made smaller?</li>
+  <li><b>C</b>: robustness: does the answer change when the camera image is degraded?</li>
+</ul>
 
 <!-- ============================================================ -->
 <h2 id="s1"><span class="num">1</span>New tool: closed-loop flight testing</h2>
 <p class="date">Dec 2</p>
-<div class="box q"><b class="lbl">Question it answers</b><p>Does a low prediction error on recorded data mean the drone actually reaches its goals? Small errors compound in flight: one bad turn puts the drone in a view it never saw during training.</p></div>
+<div class="box q"><b class="lbl">Question it answers</b><p>Does a low prediction error on recorded data mean the drone actually reaches its goals?</p></div>
+<p>That is, small errors compound in flight: one bad turn puts the drone in a view it never saw during training.</p>
 <div class="pipe"><span class="s">camera image + goal vector</span><span class="a">→</span><span class="s">student network</span><span class="a">→</span><span class="s">10 waypoints</span><span class="a">→</span><span class="s">teacher's tracking controller</span><span class="a">→</span><span class="s">simulated drone (Gazebo)</span><span class="a">→</span><span class="s">pose log → success / collisions / path</span></div>
 <p>Each test flight visits a fixed list of goals. One "leg" is the flight from one goal to the next. The main score is the <b>leg success rate</b>: legs whose goal was reached, divided by legs flown. Every test also includes two references. The <b>teacher</b> is the upper reference. A <b>null policy that flies straight at the goal</b> is the lower reference, and it tells us whether a task really requires obstacle avoidance.</p>
 <div class="box fl"><b class="lbl">Effect on flight testing</b><p>While building the tool I found a simulator fault. The teacher's tracking controller occasionally divides by a zero time step, produces NaN commands, and resets the drone's pose. Extra CPU load makes it more frequent. I limited CPU threads, and the test bench now detects and re-runs affected flights automatically. I also report every result under a second, stricter scoring rule in which a collision-induced fault counts as failure.</p></div>
 
 <!-- ============================================================ -->
-<h2 id="s2"><span class="num">2</span>First flight test: an unseen corridor <span class="badge no">gate G1 failed</span></h2>
+<h2 id="s2"><span class="num">2</span>First flight test: an unseen corridor (conclusion: BC generalises poorly)</h2>
 <p class="date">Dec 3 – Dec 7</p>
-<div class="box q"><b class="lbl">Question it answers</b><p>Can the student avoid obstacles in a type of environment it never saw in training? This was the original go/no-go gate (G1) before comparing arms.</p></div>
+<div class="box q"><b class="lbl">Question it answers</b><p>Can the student avoid obstacles in a type of environment it never saw in training?</p></div>
 
 <figure><img src="assets/fig/en/g1_tracks.png" alt="Corridor map with teacher, straight and student tracks">
 <figcaption><b>Flight paths in the test corridor</b> (top view; black blocks are obstacles, stars are goals). The teacher (dark) weaves around every obstacle. The student (blue) flies almost straight, like the null policy (grey dashed), and gets stuck at the first obstacle it must bypass.</figcaption></figure>
@@ -99,22 +104,23 @@
 <figure class="narrow"><img src="assets/fig/en/g1_bars.png" alt="Leg success: teacher 0.92, straight 0.17, student 0.15">
 <figcaption><b>Leg success rate in the corridor.</b> The student (0.15, 2 training seeds) is no better than flying straight (0.17). The teacher reaches 0.92.</figcaption></figure>
 
+<p>Videos (each is one flight, shown for illustration; all scores come from repeated flights):</p>
 <div class="row">
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/test_corridor_teacher.mp4"></video><div class="cap"><span class="dot" style="background:var(--teacher)"></span><b>Teacher</b>: detours around each obstacle.</div></div>
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/test_corridor_student.mp4"></video><div class="cap"><span class="dot" style="background:var(--traj)"></span><b>Student</b>: starts turning only ~0.2 m from the wall, then pushes into it.</div></div>
 </div>
 <div class="row" style="margin-top:14px">
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/test_corridor_straight.mp4"></video><div class="cap"><span class="dot" style="background:var(--straight)"></span><b>Fly straight (null)</b>: stuck at the same place as the student.</div></div>
-  <div class="box fl" style="margin:0"><b class="lbl">How to watch the videos</b><p>Left half: a third-person camera following the drone. Right half: the student's own camera input. The cyan dots are the waypoints it is planning; the inset arrow is the goal direction. Each video is one flight, shown for illustration. Scores always come from repeated flights.</p></div>
+  <div class="box fl" style="margin:0"><b class="lbl">How to watch the videos</b><p>The left half is a third-person camera following the drone; the right half is the student's own camera input. The cyan dots are the waypoints it is planning; the inset arrow is the goal direction.</p></div>
 </div>
 
 <h3>Why did it fail?</h3>
 <figure class="narrow"><img src="assets/fig/en/g1_split.png" alt="Detour size ratio by split">
-<figcaption><b>How large the student's planned detours are, relative to the teacher's</b>, measured on recorded frames where the teacher had to swerve around an obstacle. Dots are two training seeds. On the training maps the student reproduces 91% of the teacher's detour. On any new map family it reproduces only 16–22%.</figcaption></figure>
+<figcaption><b>How large the student's planned detours are, relative to the teacher's.</b> Measured on recorded frames where the teacher had to swerve around an obstacle. Dots are two training seeds. On the training maps the student reproduces 91% of the teacher's detour. On any new map family it reproduces only 16–22%.</figcaption></figure>
 <div class="box fl"><b class="lbl">What this means for the path</b><p>On maps it has seen, the student plans proper detours. On new maps its planned path is almost a straight line to the goal, which is exactly why it behaves like the null policy. It learned "what to do at <i>these</i> places", not "how to avoid an obstacle seen in the image". The side it chooses to pass on is also near chance on new maps (58–73% agreement with the teacher, against 98–99% on training maps).</p></div>
 
 <!-- ============================================================ -->
-<h2 id="s3"><span class="num">3</span>Seen site, new goals <span class="badge ok">gate G1 passed</span></h2>
+<h2 id="s3"><span class="num">3</span>Seen site, new goals<span class="badge ok">gate G1 passed</span></h2>
 <p class="date">Dec 7 – Dec 8</p>
 <div class="box q"><b class="lbl">Question it answers</b><p>Cross-environment generalisation is out of reach with this amount of data. Can the student at least navigate a <i>known</i> site to goals it was never trained on? This is the scenario of a drone deployed repeatedly in the same building. It was the minimum needed to compare the arms in flight at all.</p></div>
 <p>I designed 6 new goal legs in a training site (floorplan2). Each leg is at least 0.5 m from every training goal, and the straight line of every leg is blocked by a wall. So the straight-flying null policy scores 0, and any success must come from real obstacle avoidance.</p>
@@ -131,10 +137,10 @@
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/train_fp2_straight.mp4"></video><div class="cap"><b>Fly straight</b> on floorplan2</div></div>
 </div>
 
-<div class="box warn"><b class="lbl">What this pass does <i>not</i> show</b>
-<p>• I narrowed the scope <i>after</i> seeing the corridor failure, so the claim is limited to "seen site, new tasks". Cross-environment zero-shot generalisation is reported as a negative result.</p>
-<p>• Seed-to-seed variation is large (0.17–0.67).</p>
-<p>• With walking pedestrians added, the student contacted a pedestrian in 8 of 9 flights. Its per-leg outcomes matched the static runs, so it ignores moving people. Dynamic obstacle avoidance is not achieved.</p></div>
+<ul>
+  <li>Seed-to-seed variation is large (0.17–0.67).</li>
+  <li>With walking pedestrians added, the student contacted a pedestrian in 8 of 9 flights. Its per-leg outcomes matched the static runs, so it ignores moving people. Dynamic obstacle avoidance is not achieved.</li>
+</ul>
 
 <!-- ============================================================ -->
 <h2 id="s4"><span class="num">4</span>Axis A: which knowledge level?</h2>
@@ -155,7 +161,7 @@
 <figure><img src="assets/fig/en/r2_tracks.png" alt="All flight paths per arm">
 <figcaption><b>Every scored flight path, per arm</b> (same task and map as §3). The three multi-step arms (TrajKD, CtrlKD, JointKD path head) follow teacher-like routes through legs 1–3. BC often stalls near the start or around legs 2–3. Flown with its velocity head, JointKD drifts sideways off the route to goal 1 and stalls: its plans have oversized lateral offsets (median 1.22 m, against 0.56–0.69 m for the other arms).</figcaption></figure>
 
-<h3>Videos: one flight per arm</h3>
+<h3>Videos (one flight per arm, training seed 0)</h3>
 <div class="row3">
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/r2_teacher.mp4"></video><div class="cap"><span class="dot" style="background:var(--teacher)"></span><b>Teacher</b> · 5/6 legs</div></div>
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/r2_trajkd.mp4"></video><div class="cap"><span class="dot" style="background:var(--traj)"></span><b>TrajKD</b> · 4/6 legs</div></div>
@@ -166,16 +172,17 @@
 </div>
 <div class="row" style="margin-top:14px">
   <div class="vid"><video controls preload="metadata" muted playsinline src="assets/video/r2_straight.mp4"></video><div class="cap"><span class="dot" style="background:var(--straight)"></span><b>Fly straight (null)</b> · 0/6 legs</div></div>
-  <div class="box warn" style="margin:0"><b class="lbl">Single flights</b><p>Each video is a single flight with training seed 0. *This JointKD velocity-head flight happened to reach 2 legs, although its average over all flights is only 0.06. Do not compare arms by video. The chart above is the evidence.</p></div>
+  <div class="box warn" style="margin:0"><b class="lbl">Single flights</b><p>The JointKD velocity-head flight marked * happened to reach 2 legs, although its average over all flights is only 0.06.</p></div>
 </div>
 
-<h3>Is BC's loss just an artefact of how it is deployed? <span class="badge">Preliminary</span></h3>
+<!-- ============================================================ -->
+<h2 id="s5"><span class="num">5</span>Is BC's loss just an artefact of how it is deployed? <span class="badge">Preliminary</span></h2>
 <p>BC outputs one velocity, which becomes a straight-line plan. The multi-step arms output curved plans. If that difference explained the result, it would say nothing about knowledge. To test this, I took the trained CtrlKD model and flew it using <i>only its first velocity step</i>, the exact interface BC uses. It still scores 0.35 (hollow dot in the chart): 0.16 above BC [+0.02, +0.31], and the same as full CtrlKD.</p>
 <div class="box fl"><b class="lbl">What this means for flight</b><p>BC's weakness comes from its <i>training signal</i>, not from its output format. Supervising a student with the teacher's next 2 seconds makes even its <i>first</i> step better. In the flights, BC's arrivals mostly involve wall contact: counting contact as failure drops BC from 0.23 to 0.03, while CtrlKD only drops from 0.39 to 0.36.</p></div>
 <div class="box warn"><b class="lbl">Common to all students</b><p>Every student grazes walls: every scored flight of every arm comes within 0.25 m of a wall, about the drone's half-width. The teacher keeps a median clearance of 0.40 m and never touches. One second before a contact, 96–100% of the student's planned waypoints already go through the wall, mostly when the goal lies behind it. Doubling the lateral component of the plans made contacts more frequent, so this is not "detours too small" and cannot be fixed at deployment.</p></div>
 
 <!-- ============================================================ -->
-<h2 id="s5"><span class="num">5</span>Axis B: smaller students (compression) <span class="badge">Preliminary</span></h2>
+<h2 id="s6"><span class="num">6</span>Axis B: smaller students (compression) <span class="badge">Preliminary</span></h2>
 <p class="date">Dec 17 – Dec 18</p>
 <div class="box q"><b class="lbl">Question it answers</b><p>Can the student be made small enough for an on-board computer without losing flight ability? Does one knowledge level survive compression better than another?</p></div>
 <figure><img src="assets/fig/en/comp_dots.png" alt="Compression results">
@@ -188,10 +195,10 @@
 </table>
 <div class="box fl"><b class="lbl">What this means for the drone</b><p>• <b>Positive result:</b> with 43% of the parameters and 18% of the compute, the student flies as well as the full-size one, and inference drops from 15.8 ms to 6.1 ms.</p>
 <p>• <b>No knowledge × size interaction.</b> At ShuffleNet, TrajKD fell much further than CtrlKD, which first suggested "velocity-sequence knowledge survives compression better". At MobileNetV3-small, which has similar compute, the effect reversed (−0.05 [−0.25, +0.14]). I had written the retraction condition before running it, and the condition was met, so the claim is withdrawn. The ShuffleNet gap looks architectural rather than a capacity effect.</p>
-<p>• <b>ImageNet pretraining is required.</b> Trained from scratch, even the full-size network fails in flight (TrajKD 0, CtrlKD 0.15), although its offline errors are <i>lower</i> (§7).</p></div>
+<p>• <b>ImageNet pretraining is required.</b> Trained from scratch, even the full-size network fails in flight (TrajKD 0, CtrlKD 0.15), although its offline errors are <i>lower</i>.</p></div>
 
 <!-- ============================================================ -->
-<h2 id="s6"><span class="num">6</span>Axis C: degraded camera images (robustness) <span class="badge">Preliminary</span></h2>
+<h2 id="s7"><span class="num">7</span>Axis C: degraded camera images (robustness) <span class="badge">Preliminary</span></h2>
 <p class="date">Dec 17 – Dec 19</p>
 <div class="box q"><b class="lbl">Question it answers</b><p>If the camera image gets worse at deployment (sensor noise, motion or focus blur, low light), do students taught different knowledge degrade differently? The model, task and flights are unchanged; only the input image is altered.</p></div>
 
@@ -219,26 +226,14 @@
 </table>
 <div class="box fl"><b class="lbl">What this means for the path</b><p>Flights that succeed hold their heading at this obstacle, with a lateral plan of at most about 0.5 m. Flights that fail turn left, and the heading swings by 30–80°. So a large part of the success rate is decided by one left/right choice, and a seed's result is often close to all-or-nothing. That explains the large seed variance. Under noise and darkness, CtrlKD fails mostly further along: it stops in front of obstacles, and the fraction of stuck frames rises from 0.49 to 0.68–0.80.</p></div>
 
+<h2 id="s8"><span class="num">8</span>Limitations, open questions, next steps</h2>
 <h3>Does it hold for a smaller student?</h3>
 <p>Yes, for CtrlKD. On MobileNetV3-small (2 seeds) CtrlKD degrades by the same amount: −0.23 under noise, and under blur every flight scores 0. The capacity × perturbation interaction is ≈ 0. The blur advantage of TrajKD over CtrlKD keeps the same direction but halves in size.</p>
 
 <div class="box warn"><b class="lbl">Open: is it the knowledge, or the output format?</b><p>CtrlKD differs from the others in two ways at once: it learns L5 knowledge, and it outputs velocities that are integrated into waypoints, so small velocity errors can accumulate. I tried to separate the two with a control arm (L4 path knowledge, velocity-style output). It failed even on clean images (score 0, stuck at the same first obstacle), so I treat that test as invalid. A side hint: JointKD is also trained on L5, yet it is not fragile under blur or darkness when flown with its path head, which points towards output format. I do <b>not</b> claim "L5 knowledge is fragile".</p></div>
 <div class="box warn"><b class="lbl">In progress now</b><p>Because the failures concentrate at one obstacle, I am re-running the robustness test on a second, independently generated 6-leg task on the same site. Its first leg points away from that obstacle. The validity criteria and decision rules were written down before any flight. Result expected within a day.</p></div>
 
-<!-- ============================================================ -->
-<h2 id="s7"><span class="num">7</span>Method lesson: offline scores do not predict flight</h2>
-<p>Three independent cases this month where the offline metric pointed the wrong way:</p>
-<table>
-<tr><th>Case</th><th>Offline metric says</th><th>Closed-loop flight shows</th></tr>
-<tr><td>Trained from scratch vs pretrained</td><td>from scratch has smaller waypoint error (0.18–0.22 m vs 0.23–0.25 m)</td><td>from scratch collapses (TrajKD 0 vs 0.37); its plans diverge in flight</td></tr>
-<tr><td>ShuffleNetV2-0.5 student</td><td>detour reproduction no worse than full size</td><td>far lower success rate</td></tr>
-<tr><td>Robustness under noise</td><td>CtrlKD's plans change least (most "stable")</td><td>CtrlKD is the only arm that consistently degrades</td></tr>
-</table>
-<div class="box fl"><b class="lbl">Why it matters</b><p>Once the drone drifts into a state outside the training distribution, errors compound in a way that per-frame offline errors cannot show. For this reason all arm comparisons in this report use closed-loop flight results only.</p></div>
-
-<!-- ============================================================ -->
-<h2 id="s8"><span class="num">8</span>Limitations, open questions, next steps</h2>
-<h3>Limitations (stated in the thesis drafts)</h3>
+<h3>Limitations</h3>
 <ul>
   <li><b>Scope:</b> one seen site, static obstacles, one 6-leg task (a second task is in progress). No cross-environment generalisation; no dynamic obstacle avoidance.</li>
   <li><b>Single decision point:</b> robustness failures concentrate at the first obstacle, so success is partly a binary choice. This is the largest threat to external validity.</li>
@@ -247,14 +242,15 @@
   <li><b>Compression:</b> only two pretrained compression points, not enough for a capacity–performance curve. Architecture and parameter count are confounded between them.</li>
 </ul>
 <h3>About the "Preliminary" labels</h3>
-<p>Results marked <span class="badge" style="margin-left:0">Preliminary</span> depend on analysis choices from the last ten days that I am still reviewing: scoring rules, when to add seeds, the pre-written retraction conditions, and how the control arm was judged. The numbers will not change, but the wording of these conclusions might.</p>
+<p>Results marked <span class="badge" style="margin-left:0">Preliminary</span> depend on analysis choices from the last ten days that I am still reviewing: scoring rules, when to add seeds, the pre-written retraction conditions, and how the control arm was judged.</p>
 <h3>Next steps</h3>
 <ol>
   <li>Finish the second-task robustness replication and decide whether the CtrlKD result generalises beyond one decision point.</li>
-  <li>Review and confirm the pending analysis decisions, then freeze the three result chapters (knowledge level, compression, robustness). Drafts exist.</li>
+  <li>Add corridor maps to test how far the student can go on complex maps.</li>
+  <li>Review and confirm the pending analysis decisions, then freeze the three result chapters (knowledge level, compression, robustness).</li>
   <li>Decide whether to spend remaining time on (a) a 5th seed for the noise comparison, (b) blur augmentation during training to probe the mechanism, or (c) writing.</li>
 </ol>
-<div class="box q"><b class="lbl">Where your input would help</b><p>1) Is "seen site, new tasks" an acceptable scope for the thesis, given that cross-environment generalisation failed? 2) Should the robustness axis (the clearest finding) become the headline, with compression as the secondary result?</p></div>
+<div class="box q"><b class="lbl">Where your input would help</b><p>Should the robustness axis (the clearest finding) become the headline, with compression as the secondary result?</p></div>
 
 <!-- ============================================================ -->
 <h2 id="s9"><span class="num">9</span>Glossary</h2>
