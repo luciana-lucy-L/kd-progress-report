@@ -31,7 +31,7 @@
 <ol start="0">
   <li><a href="#s0">Experiment pipeline</a></li>
   <li><a href="#s1">New tool: closed-loop flight testing</a></li>
-  <li><a href="#s2">First flight test: an unseen corridor (conclusion: BC generalises poorly)</a></li>
+  <li><a href="#s2">First flight test: an unseen corridor</a></li>
   <li><a href="#s3">Seen site, new goals (gate G1 passed)</a></li>
   <li><a href="#s4">Axis A: which knowledge level?</a></li>
   <li><a href="#s5">Is BC's loss just an artefact of how it is deployed?</a></li>
@@ -94,7 +94,7 @@
 <div class="box fl"><b class="lbl">Effect on flight testing</b><p>While building the tool I found a simulator fault. The teacher's tracking controller occasionally divides by a zero time step, produces NaN commands, and resets the drone's pose. Extra CPU load makes it more frequent. I limited CPU threads, and the test bench now detects and re-runs affected flights automatically. I also report every result under a second, stricter scoring rule in which a collision-induced fault counts as failure.</p></div>
 
 <!-- ============================================================ -->
-<h2 id="s2"><span class="num">2</span>First flight test: an unseen corridor (conclusion: BC generalises poorly)</h2>
+<h2 id="s2"><span class="num">2</span>First flight test: an unseen corridor</h2>
 <p class="date">Dec 3 – Dec 7</p>
 <div class="box q"><b class="lbl">Question it answers</b><p>Can the student avoid obstacles in a type of environment it never saw in training?</p></div>
 
